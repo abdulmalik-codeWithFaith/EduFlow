@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 
@@ -18,7 +19,7 @@ import {
   ShieldCheck,
   BarChart3,
 } from "lucide-react";
-
+import { loginUser, resendVerificationEmail, LoginError } from "@/lib/loginUser";
 
 interface FormState {
   email: string;
@@ -32,11 +33,9 @@ interface FormErrors {
   general?: string;
 }
 
-
 function validateEmail(email: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
-
 
 function InputField({
   id,
@@ -48,6 +47,7 @@ function InputField({
   error,
   icon: Icon,
   suffix,
+  autoComplete,
 }: {
   id: string;
   label: string;
@@ -58,6 +58,7 @@ function InputField({
   error?: string;
   icon: React.ElementType;
   suffix?: React.ReactNode;
+  autoComplete?: string;
 }) {
   return (
     <div className="space-y-1.5">
@@ -73,8 +74,9 @@ function InputField({
           type={type}
           placeholder={placeholder}
           value={value}
+          autoComplete={autoComplete}
           onChange={(e) => onChange(e.target.value)}
-          className={`w-full pl-10 pr-${suffix ? "12" : "4"} py-3 rounded-xl border text-sm text-slate-900 placeholder:text-slate-400 bg-white outline-none transition-all
+          className={`w-full pl-10 ${suffix ? "pr-12" : "pr-4"} py-3 rounded-xl border text-sm text-slate-900 placeholder:text-slate-400 bg-white outline-none transition-all
             ${
               error
                 ? "border-red-300 ring-2 ring-red-100 focus:border-red-400"
@@ -206,6 +208,8 @@ function LeftPanel() {
 // ─── Login Page ───────────────────────────────────────────────────────────────
 
 export default function LoginPage() {
+  const router = useRouter();
+
   const [form, setForm] = useState<FormState>({
     email: "",
     password: "",
@@ -216,9 +220,16 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
 
+  // Email-not-verified helpers
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+
   const setField = <K extends keyof FormState>(key: K, val: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: val }));
     setErrors((prev) => ({ ...prev, [key]: undefined, general: undefined }));
+    setNeedsVerification(false);
+    setResendMessage(null);
   };
 
   const validate = (): boolean => {
@@ -226,23 +237,48 @@ export default function LoginPage() {
     if (!form.email) newErrors.email = "Email address is required";
     else if (!validateEmail(form.email)) newErrors.email = "Enter a valid email address";
     if (!form.password) newErrors.password = "Password is required";
-    else if (form.password.length < 6) newErrors.password = "Password must be at least 6 characters";
+    else if (form.password.length < 6)
+      newErrors.password = "Password must be at least 6 characters";
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || success) return;
     if (!validate()) return;
 
     setLoading(true);
-    // Simulate API call
-    await new Promise((r) => setTimeout(r, 1800));
-    setLoading(false);
-    setSuccess(true);
-    // router.push('/dashboard')
-    // In production: call your auth API, then redirect based on role
-    // e.g. router.push('/dashboard') or '/admin' or '/teacher'
+    setNeedsVerification(false);
+    setResendMessage(null);
+
+    try {
+      const { path } = await loginUser(form.email, form.password, form.remember);
+      setSuccess(true);
+      router.replace(path);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Something went wrong.";
+      setErrors({ general: message });
+      if (err instanceof LoginError && err.code === "unverified") {
+        setNeedsVerification(true);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (resending) return;
+    setResending(true);
+    setResendMessage(null);
+    try {
+      await resendVerificationEmail(form.email, form.password);
+      setResendMessage("Verification email sent. Check your inbox (and spam folder).");
+    } catch (err) {
+      setResendMessage(err instanceof Error ? err.message : "Could not resend the email.");
+    } finally {
+      setResending(false);
+    }
   };
 
   return (
@@ -304,10 +340,28 @@ export default function LoginPage() {
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0 }}
-                className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl flex items-center gap-3"
+                className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl"
               >
-                <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
-                <p className="text-sm text-red-700 font-medium">{errors.general}</p>
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
+                  <p className="text-sm text-red-700 font-medium">{errors.general}</p>
+                </div>
+
+                {needsVerification && (
+                  <div className="mt-3 ml-8">
+                    <button
+                      type="button"
+                      onClick={handleResend}
+                      disabled={resending}
+                      className="text-sm font-bold text-emerald-700 hover:underline disabled:opacity-60"
+                    >
+                      {resending ? "Sending…" : "Resend verification email"}
+                    </button>
+                    {resendMessage && (
+                      <p className="text-xs text-slate-600 mt-1.5">{resendMessage}</p>
+                    )}
+                  </div>
+                )}
               </motion.div>
             )}
           </AnimatePresence>
@@ -323,6 +377,7 @@ export default function LoginPage() {
               onChange={(v) => setField("email", v)}
               error={errors.email}
               icon={Mail}
+              autoComplete="email"
             />
 
             <InputField
@@ -334,6 +389,7 @@ export default function LoginPage() {
               onChange={(v) => setField("password", v)}
               error={errors.password}
               icon={Lock}
+              autoComplete="current-password"
               suffix={
                 <button
                   type="button"
@@ -352,7 +408,11 @@ export default function LoginPage() {
                 <div
                   onClick={() => setField("remember", !form.remember)}
                   className={`w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all cursor-pointer
-                    ${form.remember ? "bg-emerald-600 border-emerald-600" : "border-slate-300 group-hover:border-emerald-400"}`}
+                    ${
+                      form.remember
+                        ? "bg-emerald-600 border-emerald-600"
+                        : "border-slate-300 group-hover:border-emerald-400"
+                    }`}
                 >
                   {form.remember && (
                     <motion.div
@@ -411,10 +471,26 @@ export default function LoginPage() {
           {/* Role badges */}
           <div className="grid grid-cols-2 gap-2">
             {[
-              { role: "Super Admin", color: "bg-violet-50 text-violet-700 border-violet-200", dot: "bg-violet-500" },
-              { role: "School Admin", color: "bg-emerald-50 text-emerald-700 border-emerald-200", dot: "bg-emerald-500" },
-              { role: "Teacher", color: "bg-blue-50 text-blue-700 border-blue-200", dot: "bg-blue-500" },
-              { role: "Parent", color: "bg-orange-50 text-orange-700 border-orange-200", dot: "bg-orange-500" },
+              {
+                role: "Super Admin",
+                color: "bg-violet-50 text-violet-700 border-violet-200",
+                dot: "bg-violet-500",
+              },
+              {
+                role: "School Admin",
+                color: "bg-emerald-50 text-emerald-700 border-emerald-200",
+                dot: "bg-emerald-500",
+              },
+              {
+                role: "Teacher",
+                color: "bg-blue-50 text-blue-700 border-blue-200",
+                dot: "bg-blue-500",
+              },
+              {
+                role: "Parent",
+                color: "bg-orange-50 text-orange-700 border-orange-200",
+                dot: "bg-orange-500",
+              },
             ].map((r) => (
               <div
                 key={r.role}
@@ -432,9 +508,14 @@ export default function LoginPage() {
           {/* Footer */}
           <p className="text-center text-xs text-slate-400 mt-8">
             By signing in, you agree to our{" "}
-            <Link href="/terms" className="text-slate-600 hover:underline">Terms</Link>{" "}
+            <Link href="/terms" className="text-slate-600 hover:underline">
+              Terms
+            </Link>{" "}
             &amp;{" "}
-            <Link href="/privacy" className="text-slate-600 hover:underline">Privacy Policy</Link>.
+            <Link href="/privacy" className="text-slate-600 hover:underline">
+              Privacy Policy
+            </Link>
+            .
           </p>
         </motion.div>
       </div>

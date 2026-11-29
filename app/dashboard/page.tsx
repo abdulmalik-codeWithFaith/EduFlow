@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import {
@@ -21,7 +22,6 @@ import {
   TrendingUp,
   TrendingDown,
   ArrowUpRight,
-  MoreHorizontal,
   CheckCircle,
   XCircle,
   Clock,
@@ -30,8 +30,9 @@ import {
   Plus,
   ChevronRight,
   LogOut,
-  User,
   GraduationCap,
+  Loader2,
+  Info,
 } from "lucide-react";
 import {
   AreaChart,
@@ -47,7 +48,12 @@ import {
   Pie,
   Cell,
 } from "recharts";
+import { collection, getCountFromServer } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { logoutUser } from "@/lib/loginUser";
+import { useSchoolAdmin } from "@/lib/useSchoolAdmin";
 
+// ─── Sample data (replace as each module gets real collections) ───────────────
 
 const attendanceData = [
   { day: "Mon", present: 95, absent: 5 },
@@ -113,6 +119,38 @@ const announcements = [
   },
 ];
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function getInitials(name: string, fallback: string) {
+  // Skip titles like "Dr." / "Mrs."
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w && !/\.$/.test(w));
+  if (words.length === 0) return fallback.charAt(0).toUpperCase() || "A";
+  return words
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase();
+}
+
+// "Dr. Chidinma Okonkwo" -> "Dr. Chidinma", "Tunde Afolabi" -> "Tunde"
+function getGreetingName(name: string) {
+  const words = name.trim().split(/\s+/);
+  if (words.length > 1 && /\.$/.test(words[0])) return `${words[0]} ${words[1]}`;
+  return words[0] || "Admin";
+}
+
+// Approximate Nigerian school calendar: Sep–Dec, Jan–Apr, May–Aug
+function getAcademicSession(date = new Date()) {
+  const m = date.getMonth(); // 0–11
+  const y = date.getFullYear();
+  const startYear = m >= 8 ? y : y - 1;
+  const term = m >= 8 ? "First Term" : m <= 3 ? "Second Term" : "Third Term";
+  return `${startYear}/${startYear + 1} Academic Year · ${term}`;
+}
+
 // ─── Sidebar ──────────────────────────────────────────────────────────────────
 
 const navItems = [
@@ -127,7 +165,21 @@ const navItems = [
   { icon: Settings, label: "Settings", href: "/dashboard/settings", active: false },
 ];
 
-function Sidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () => void }) {
+function Sidebar({
+  mobile,
+  onClose,
+  schoolName,
+  adminName,
+  adminEmail,
+  onLogout,
+}: {
+  mobile?: boolean;
+  onClose?: () => void;
+  schoolName: string;
+  adminName: string;
+  adminEmail: string;
+  onLogout: () => void;
+}) {
   return (
     <aside
       className={`flex flex-col h-full bg-slate-950 border-r border-slate-800 ${
@@ -158,7 +210,7 @@ function Sidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () => void }
             <School className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="min-w-0">
-            <p className="text-white text-xs font-bold truncate">Greenfield College</p>
+            <p className="text-white text-xs font-bold truncate">{schoolName}</p>
             <p className="text-slate-500 text-xs">School Admin</p>
           </div>
         </div>
@@ -188,17 +240,25 @@ function Sidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () => void }
         ))}
       </nav>
 
-      {/* User profile */}
+      {/* User profile + logout */}
       <div className="px-3 py-4 border-t border-slate-800">
-        <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 cursor-pointer group transition-all">
+        <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-800 group transition-all">
           <div className="w-8 h-8 bg-emerald-600 rounded-lg flex items-center justify-center text-white text-xs font-black flex-shrink-0">
-            CO
+            {getInitials(adminName, adminEmail)}
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-white text-xs font-bold truncate">Dr. Chidinma Okonkwo</p>
-            <p className="text-slate-500 text-xs truncate">chidinma@school.edu.ng</p>
+            <p className="text-white text-xs font-bold truncate">{adminName}</p>
+            <p className="text-slate-500 text-xs truncate">{adminEmail}</p>
           </div>
-          <LogOut className="w-4 h-4 text-slate-600 group-hover:text-red-400 transition-colors flex-shrink-0" />
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label="Sign out"
+            title="Sign out"
+            className="p-1 -m-1 rounded-md"
+          >
+            <LogOut className="w-4 h-4 text-slate-600 group-hover:text-red-400 hover:text-red-400 transition-colors flex-shrink-0" />
+          </button>
         </div>
       </div>
     </aside>
@@ -207,7 +267,15 @@ function Sidebar({ mobile, onClose }: { mobile?: boolean; onClose?: () => void }
 
 // ─── Top Header ───────────────────────────────────────────────────────────────
 
-function Header({ onMenuClick }: { onMenuClick: () => void }) {
+function Header({
+  onMenuClick,
+  adminName,
+  adminEmail,
+}: {
+  onMenuClick: () => void;
+  adminName: string;
+  adminEmail: string;
+}) {
   const [notifOpen, setNotifOpen] = useState(false);
 
   return (
@@ -222,7 +290,7 @@ function Header({ onMenuClick }: { onMenuClick: () => void }) {
         </button>
         <div>
           <h1 className="text-lg font-black text-slate-900 leading-none">Dashboard</h1>
-          <p className="text-xs text-slate-400 mt-0.5">2024/2025 Academic Year · Second Term</p>
+          <p className="text-xs text-slate-400 mt-0.5">{getAcademicSession()}</p>
         </div>
       </div>
 
@@ -259,18 +327,29 @@ function Header({ onMenuClick }: { onMenuClick: () => void }) {
               >
                 <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
                   <p className="font-bold text-slate-900 text-sm">Notifications</p>
-                  <span className="text-xs bg-red-100 text-red-600 font-bold px-2 py-0.5 rounded-full">3 new</span>
+                  <span className="text-xs bg-red-100 text-red-600 font-bold px-2 py-0.5 rounded-full">
+                    3 new
+                  </span>
                 </div>
                 {[
                   { text: "SS 2B attendance not marked yet", time: "5 min ago", type: "warn" },
                   { text: "₦820K in outstanding fees this term", time: "1 hour ago", type: "alert" },
                   { text: "New student admission: Tunde Afolabi", time: "2 hours ago", type: "info" },
                 ].map((n, i) => (
-                  <div key={i} className="px-4 py-3 hover:bg-slate-50 border-b border-slate-50 cursor-pointer">
+                  <div
+                    key={i}
+                    className="px-4 py-3 hover:bg-slate-50 border-b border-slate-50 cursor-pointer"
+                  >
                     <div className="flex items-start gap-3">
-                      <div className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${
-                        n.type === "warn" ? "bg-orange-400" : n.type === "alert" ? "bg-red-400" : "bg-blue-400"
-                      }`} />
+                      <div
+                        className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${
+                          n.type === "warn"
+                            ? "bg-orange-400"
+                            : n.type === "alert"
+                            ? "bg-red-400"
+                            : "bg-blue-400"
+                        }`}
+                      />
                       <div>
                         <p className="text-xs text-slate-700 font-medium leading-snug">{n.text}</p>
                         <p className="text-xs text-slate-400 mt-0.5">{n.time}</p>
@@ -291,10 +370,10 @@ function Header({ onMenuClick }: { onMenuClick: () => void }) {
         {/* Avatar */}
         <div className="flex items-center gap-2.5 cursor-pointer group">
           <div className="w-9 h-9 bg-emerald-600 rounded-xl flex items-center justify-center text-white text-xs font-black">
-            CO
+            {getInitials(adminName, adminEmail)}
           </div>
-          <div className="hidden md:block">
-            <p className="text-xs font-bold text-slate-900 leading-none">Dr. Okonkwo</p>
+          <div className="hidden md:block max-w-[140px]">
+            <p className="text-xs font-bold text-slate-900 leading-none truncate">{adminName}</p>
             <p className="text-xs text-slate-400">Admin</p>
           </div>
           <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden md:block" />
@@ -312,7 +391,7 @@ function StatCard({
   sub,
   icon: Icon,
   trend,
-  trendUp,
+  trendUp = true,
   color,
   delay = 0,
 }: {
@@ -320,8 +399,8 @@ function StatCard({
   value: string;
   sub: string;
   icon: React.ElementType;
-  trend: string;
-  trendUp: boolean;
+  trend?: string;
+  trendUp?: boolean;
   color: string;
   delay?: number;
 }) {
@@ -336,14 +415,16 @@ function StatCard({
         <div className={`w-11 h-11 ${color} rounded-xl flex items-center justify-center`}>
           <Icon className="w-5 h-5" />
         </div>
-        <div
-          className={`flex items-center gap-1 text-xs font-bold px-2 py-1 rounded-full ${
-            trendUp ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"
-          }`}
-        >
-          {trendUp ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-          {trend}
-        </div>
+        {trend && (
+          <div
+            className={`flex items-center gap-1 text-xs font-bold px-2 py-1 rounded-full ${
+              trendUp ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"
+            }`}
+          >
+            {trendUp ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+            {trend}
+          </div>
+        )}
       </div>
       <p className="text-2xl font-black text-slate-900 mb-0.5">{value}</p>
       <p className="text-sm font-semibold text-slate-700 mb-0.5">{title}</p>
@@ -385,7 +466,8 @@ function CustomTooltip({ active, payload, label }: any) {
       {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
       {payload.map((p: any) => (
         <p key={p.name} style={{ color: p.color }} className="font-bold">
-          {p.name}: {typeof p.value === "number" && p.value > 1000
+          {p.name}:{" "}
+          {typeof p.value === "number" && p.value > 1000
             ? `₦${(p.value / 1000000).toFixed(1)}M`
             : `${p.value}${p.name.includes("present") || p.name.includes("absent") ? "%" : ""}`}
         </p>
@@ -397,13 +479,64 @@ function CustomTooltip({ active, payload, label }: any) {
 // ─── Dashboard Page ───────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
+  const router = useRouter();
+  const { loading, admin, school } = useSchoolAdmin();
+
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showSampleNotice, setShowSampleNotice] = useState(true);
+  const [counts, setCounts] = useState<{ students: number; teachers: number } | null>(null);
+
+  // Live counts from Firestore: schools/{id}/students and schools/{id}/teachers
+  useEffect(() => {
+    if (!school) return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const [s, t] = await Promise.all([
+          getCountFromServer(collection(db, "schools", school.id, "students")),
+          getCountFromServer(collection(db, "schools", school.id, "teachers")),
+        ]);
+        if (!cancelled) setCounts({ students: s.data().count, teachers: t.data().count });
+      } catch {
+        if (!cancelled) setCounts({ students: 0, teachers: 0 });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [school]);
+
+  const handleLogout = async () => {
+    await logoutUser().catch(() => {});
+    router.replace("/login");
+  };
+
+  // Guard / loading screen
+  if (loading || !admin || !school) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 gap-3">
+        <Loader2 className="w-7 h-7 text-emerald-600 animate-spin" />
+        <p className="text-sm text-slate-500 font-medium">Loading your dashboard…</p>
+      </div>
+    );
+  }
+
+  const fmt = (n: number | undefined) => (n === undefined ? "…" : n.toLocaleString());
+
+  const sidebarProps = {
+    schoolName: school.name,
+    adminName: admin.name,
+    adminEmail: admin.email,
+    onLogout: handleLogout,
+  };
 
   return (
     <div className="flex h-screen bg-slate-50 overflow-hidden">
       {/* Desktop sidebar */}
       <div className="hidden lg:flex flex-shrink-0">
-        <Sidebar />
+        <Sidebar {...sidebarProps} />
       </div>
 
       {/* Mobile sidebar overlay */}
@@ -424,7 +557,7 @@ export default function DashboardPage() {
               transition={{ type: "spring", damping: 28, stiffness: 260 }}
               className="fixed left-0 top-0 bottom-0 w-72 z-50 lg:hidden"
             >
-              <Sidebar mobile onClose={() => setSidebarOpen(false)} />
+              <Sidebar mobile onClose={() => setSidebarOpen(false)} {...sidebarProps} />
             </motion.div>
           </>
         )}
@@ -432,50 +565,81 @@ export default function DashboardPage() {
 
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden">
-        <Header onMenuClick={() => setSidebarOpen(true)} />
+        <Header
+          onMenuClick={() => setSidebarOpen(true)}
+          adminName={admin.name}
+          adminEmail={admin.email}
+        />
 
         {/* Scrollable body */}
         <main className="flex-1 overflow-y-auto px-4 md:px-6 py-6 space-y-6">
+          {/* Welcome */}
+          <div>
+            <h2 className="text-xl font-black text-slate-900">
+              Welcome back, {getGreetingName(admin.name)} 👋
+            </h2>
+            <p className="text-sm text-slate-500 mt-0.5">
+              Here&apos;s what&apos;s happening at {school.name} today.
+            </p>
+          </div>
+
+          {/* Sample data notice */}
+          <AnimatePresence>
+            {showSampleNotice && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, height: 0, marginBottom: 0 }}
+                className="flex items-start gap-3 p-4 bg-blue-50 border border-blue-200 rounded-2xl"
+              >
+                <Info className="w-5 h-5 text-blue-500 flex-shrink-0 mt-0.5" />
+                <p className="text-sm text-blue-800 flex-1 leading-snug">
+                  Student and teacher totals are live. The charts, payments, attendance and
+                  announcements below are <strong>sample data</strong> until you add students and
+                  start recording attendance and fees.
+                </p>
+                <button
+                  onClick={() => setShowSampleNotice(false)}
+                  aria-label="Dismiss"
+                  className="text-blue-400 hover:text-blue-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Stat cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
               title="Total Students"
-              value="1,284"
+              value={fmt(counts?.students)}
               sub="Across all classes"
               icon={Users}
-              trend="+12 this term"
-              trendUp={true}
               color="bg-emerald-100 text-emerald-600"
               delay={0}
             />
             <StatCard
               title="Total Teachers"
-              value="48"
-              sub="28 classes covered"
+              value={fmt(counts?.teachers)}
+              sub="Registered staff"
               icon={GraduationCap}
-              trend="+3 this term"
-              trendUp={true}
               color="bg-blue-100 text-blue-600"
               delay={0.05}
             />
             <StatCard
               title="Today's Attendance"
-              value="94.2%"
-              sub="1,210 of 1,284 present"
+              value="—"
+              sub="No attendance recorded yet"
               icon={UserCheck}
-              trend="-1.8% vs yesterday"
-              trendUp={false}
               color="bg-violet-100 text-violet-600"
               delay={0.1}
             />
             <StatCard
               title="Outstanding Fees"
-              value="₦820K"
-              sub="From 47 students"
+              value="—"
+              sub="No fees recorded yet"
               icon={CreditCard}
-              trend="-₦180K vs last term"
-              trendUp={true}
               color="bg-orange-100 text-orange-600"
               delay={0.15}
             />
@@ -493,7 +657,7 @@ export default function DashboardPage() {
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <h3 className="font-black text-slate-900 text-sm">Weekly Attendance Rate</h3>
-                  <p className="text-xs text-slate-400 mt-0.5">Present vs Absent — this week</p>
+                  <p className="text-xs text-slate-400 mt-0.5">Present vs Absent — sample data</p>
                 </div>
                 <button className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 font-semibold border border-slate-200 px-3 py-1.5 rounded-lg hover:border-slate-300 transition-all">
                   <Download className="w-3.5 h-3.5" /> Export
@@ -530,7 +694,7 @@ export default function DashboardPage() {
             >
               <div className="mb-4">
                 <h3 className="font-black text-slate-900 text-sm">Students by Class</h3>
-                <p className="text-xs text-slate-400 mt-0.5">Total: 592 students</p>
+                <p className="text-xs text-slate-400 mt-0.5">Sample data</p>
               </div>
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
@@ -563,11 +727,17 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between mb-5">
               <div>
                 <h3 className="font-black text-slate-900 text-sm">Fee Collection Trend</h3>
-                <p className="text-xs text-slate-400 mt-0.5">Collected vs Outstanding — Aug 2024 to Jan 2025</p>
+                <p className="text-xs text-slate-400 mt-0.5">Collected vs Outstanding — sample data</p>
               </div>
               <div className="flex items-center gap-4 text-xs">
-                <div className="flex items-center gap-1.5"><div className="w-3 h-3 rounded-sm bg-emerald-500" /><span className="text-slate-500 font-medium">Collected</span></div>
-                <div className="flex items-center gap-1.5"><div className="w-3 h-3 rounded-sm bg-orange-400" /><span className="text-slate-500 font-medium">Outstanding</span></div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-3 h-3 rounded-sm bg-emerald-500" />
+                  <span className="text-slate-500 font-medium">Collected</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-3 h-3 rounded-sm bg-orange-400" />
+                  <span className="text-slate-500 font-medium">Outstanding</span>
+                </div>
               </div>
             </div>
             <ResponsiveContainer width="100%" height={180}>
@@ -594,7 +764,7 @@ export default function DashboardPage() {
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <h3 className="font-black text-slate-900 text-sm">Recent Fee Payments</h3>
-                  <p className="text-xs text-slate-400 mt-0.5">Latest transactions this term</p>
+                  <p className="text-xs text-slate-400 mt-0.5">Sample transactions</p>
                 </div>
                 <Link
                   href="/dashboard/fees"
@@ -683,9 +853,11 @@ export default function DashboardPage() {
                 <div className="space-y-3">
                   {announcements.map((a, i) => (
                     <div key={i} className="flex items-start gap-3 p-3 bg-slate-50 rounded-xl">
-                      <div className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${
-                        a.type === "exam" ? "bg-violet-500" : a.type === "event" ? "bg-blue-500" : "bg-orange-500"
-                      }`} />
+                      <div
+                        className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${
+                          a.type === "exam" ? "bg-violet-500" : a.type === "event" ? "bg-blue-500" : "bg-orange-500"
+                        }`}
+                      />
                       <div>
                         <p className="text-xs font-bold text-slate-800 leading-snug">{a.title}</p>
                         <p className="text-xs text-slate-400 mt-0.5">
@@ -707,18 +879,19 @@ export default function DashboardPage() {
                 <h3 className="font-black text-white text-sm mb-3">Quick Actions</h3>
                 <div className="grid grid-cols-2 gap-2">
                   {[
-                    { label: "Add Student", icon: Users },
-                    { label: "Record Fee", icon: CreditCard },
-                    { label: "Mark Attendance", icon: UserCheck },
-                    { label: "New Announcement", icon: Megaphone },
+                    { label: "Add Student", icon: Users, href: "/dashboard/students" },
+                    { label: "Record Fee", icon: CreditCard, href: "/dashboard/fees" },
+                    { label: "Mark Attendance", icon: UserCheck, href: "/dashboard/attendance" },
+                    { label: "New Announcement", icon: Megaphone, href: "/dashboard/announcements" },
                   ].map((action) => (
-                    <button
+                    <Link
                       key={action.label}
+                      href={action.href}
                       className="flex items-center gap-2 px-3 py-2.5 bg-white/15 hover:bg-white/25 rounded-xl text-white text-xs font-bold transition-all"
                     >
                       <action.icon className="w-3.5 h-3.5 flex-shrink-0" />
                       {action.label}
-                    </button>
+                    </Link>
                   ))}
                 </div>
               </motion.div>
@@ -771,7 +944,6 @@ export default function DashboardPage() {
               </div>
             ))}
           </motion.div>
-
         </main>
       </div>
     </div>

@@ -23,6 +23,7 @@ import {
   Users,
   Check,
 } from "lucide-react";
+import { registerSchool, RegisterError } from "@/lib/registerSchool";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -67,7 +68,7 @@ function validateEmail(email: string) {
 }
 
 function validatePhone(phone: string) {
-  return /^[0-9+\-\s()]{7,15}$/.test(phone.trim());
+  return /^[0-9+\-\s()]{7,20}$/.test(phone.trim());
 }
 
 function getPasswordStrength(password: string): {
@@ -138,9 +139,7 @@ function Field({
           <div className="absolute right-3.5 top-1/2 -translate-y-1/2">{suffix}</div>
         )}
       </div>
-      {hint && !error && (
-        <p className="text-xs text-slate-400">{hint}</p>
-      )}
+      {hint && !error && <p className="text-xs text-slate-400">{hint}</p>}
       <AnimatePresence>
         {error && (
           <motion.p
@@ -552,12 +551,17 @@ function StepTwo({
                 />
               ))}
             </div>
-            <p className={`text-xs font-semibold ${
-              strength.score <= 1 ? "text-red-500"
-              : strength.score === 2 ? "text-orange-500"
-              : strength.score === 3 ? "text-yellow-600"
-              : "text-emerald-600"
-            }`}>
+            <p
+              className={`text-xs font-semibold ${
+                strength.score <= 1
+                  ? "text-red-500"
+                  : strength.score === 2
+                  ? "text-orange-500"
+                  : strength.score === 3
+                  ? "text-yellow-600"
+                  : "text-emerald-600"
+              }`}
+            >
               Password strength: {strength.label}
             </p>
           </div>
@@ -590,21 +594,37 @@ function StepTwo({
           <div
             onClick={() => onChange("agreeTerms", !data.agreeTerms)}
             className={`w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 mt-0.5 transition-all cursor-pointer
-              ${data.agreeTerms ? "bg-emerald-600 border-emerald-600" : "border-slate-300 group-hover:border-emerald-400"}`}
+              ${
+                data.agreeTerms
+                  ? "bg-emerald-600 border-emerald-600"
+                  : "border-slate-300 group-hover:border-emerald-400"
+              }`}
           >
             {data.agreeTerms && (
-              <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ duration: 0.15 }}>
+              <motion.div
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ duration: 0.15 }}
+              >
                 <Check className="w-3 h-3 text-white" />
               </motion.div>
             )}
           </div>
           <span className="text-sm text-slate-600 leading-relaxed select-none">
             I agree to EduFlow&apos;s{" "}
-            <Link href="/terms" className="text-emerald-600 font-semibold hover:underline" target="_blank">
+            <Link
+              href="/terms"
+              className="text-emerald-600 font-semibold hover:underline"
+              target="_blank"
+            >
               Terms of Service
             </Link>{" "}
             and{" "}
-            <Link href="/privacy" className="text-emerald-600 font-semibold hover:underline" target="_blank">
+            <Link
+              href="/privacy"
+              className="text-emerald-600 font-semibold hover:underline"
+              target="_blank"
+            >
               Privacy Policy
             </Link>
             . I confirm I am authorised to register this school.
@@ -694,6 +714,7 @@ export default function RegisterPage() {
   const [step, setStep] = useState<Step>(1);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [schoolInfo, setSchoolInfo] = useState<SchoolInfo>({
     schoolName: "",
@@ -742,23 +763,50 @@ export default function RegisterPage() {
     if (!adminInfo.password) e.password = "Password is required";
     else if (adminInfo.password.length < 8) e.password = "Password must be at least 8 characters";
     if (!adminInfo.confirmPassword) e.confirmPassword = "Please confirm your password";
-    else if (adminInfo.password !== adminInfo.confirmPassword) e.confirmPassword = "Passwords do not match";
+    else if (adminInfo.password !== adminInfo.confirmPassword)
+      e.confirmPassword = "Passwords do not match";
     if (!adminInfo.agreeTerms) e.agreeTerms = "You must agree to the terms to continue";
     setErrors(e);
     return Object.keys(e).length === 0;
   };
 
   const handleNext = async () => {
+    if (loading) return; // prevent double submit
+
     if (step === 1) {
       if (!validateStep1()) return;
       setStep(2);
       setErrors({});
-    } else if (step === 2) {
+      setSubmitError(null);
+      return;
+    }
+
+    if (step === 2) {
       if (!validateStep2()) return;
       setLoading(true);
-      await new Promise((r) => setTimeout(r, 2000)); // simulate API
-      setLoading(false);
-      setStep(3);
+      setSubmitError(null);
+      try {
+        await registerSchool({
+          schoolName: schoolInfo.schoolName,
+          schoolEmail: schoolInfo.schoolEmail,
+          schoolPhone: schoolInfo.schoolPhone,
+          address: schoolInfo.address,
+          schoolType: schoolInfo.schoolType,
+          adminName: adminInfo.adminName,
+          adminEmail: adminInfo.adminEmail,
+          password: adminInfo.password,
+        });
+        setStep(3);
+      } catch (err) {
+        if (err instanceof RegisterError && err.field) {
+          const field = err.field;
+          setErrors((p) => ({ ...p, [field]: err.message }));
+        } else {
+          setSubmitError(err instanceof Error ? err.message : "Something went wrong.");
+        }
+      } finally {
+        setLoading(false);
+      }
     }
   };
 
@@ -766,6 +814,7 @@ export default function RegisterPage() {
     if (step === 2) {
       setStep(1);
       setErrors({});
+      setSubmitError(null);
     }
   };
 
@@ -841,10 +890,16 @@ export default function RegisterPage() {
                 errors={errors}
               />
             )}
-            {step === 3 && (
-              <StepSuccess key="step3" schoolName={schoolInfo.schoolName} />
-            )}
+            {step === 3 && <StepSuccess key="step3" schoolName={schoolInfo.schoolName} />}
           </AnimatePresence>
+
+          {/* Submit error banner */}
+          {submitError && step !== 3 && (
+            <div className="mt-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
+              <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+              {submitError}
+            </div>
+          )}
 
           {/* Navigation buttons */}
           {step !== 3 && (
@@ -853,9 +908,10 @@ export default function RegisterPage() {
                 <motion.button
                   type="button"
                   onClick={handleBack}
+                  disabled={loading}
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
-                  className="flex items-center gap-2 px-5 py-3 border-2 border-slate-200 hover:border-slate-300 text-slate-700 font-bold rounded-xl text-sm transition-all"
+                  className="flex items-center gap-2 px-5 py-3 border-2 border-slate-200 hover:border-slate-300 disabled:opacity-60 disabled:cursor-not-allowed text-slate-700 font-bold rounded-xl text-sm transition-all"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   Back
