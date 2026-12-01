@@ -50,6 +50,9 @@ export const SUBJECTS = [
   "Mathematics", "English Language", "Physics", "Chemistry", "Biology", "Economics",
   "Geography", "History", "Civic Education", "Agricultural Science", "Computer Science",
   "Further Mathematics", "Literature in English", "Government", "Islamic Studies",
+  "Basic Science", "Basic Technology", "Social Studies", "Computer Studies", "Home Economics",
+  "Business Studies", "Christian Religious Studies", "Physical & Health Education",
+  "Accounting", "Commerce", "French", "Yoruba", "Igbo", "Hausa", "Fine Art", "Music",
 ];
 
 export const QUALIFICATIONS = ["B.Ed.", "B.Sc. (Ed)", "M.Ed.", "M.Sc.", "PGDE", "NCE", "Ph.D."];
