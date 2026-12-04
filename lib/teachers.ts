@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   onSnapshot,
   runTransaction,
@@ -31,6 +32,10 @@ export interface Teacher {
   status: TeacherStatus;
   attendanceRate: number | null; // null until the attendance module records data
   joinedAt: Date | null;
+  // Teacher-portal access
+  hasAccount: boolean; // the teacher has accepted the invite and created a login
+  inviteCode: string | null; // set while an invite is waiting to be accepted
+  portalAccess: boolean; // admin can switch an existing login off
 }
 
 export interface TeacherInput {
@@ -137,6 +142,9 @@ export function subscribeTeachers(
           status: (data.status as TeacherStatus) ?? "Active",
           attendanceRate: typeof data.attendanceRate === "number" ? data.attendanceRate : null,
           joinedAt: data.createdAt?.toDate ? data.createdAt.toDate() : null,
+          hasAccount: typeof data.authUid === "string" && data.authUid.length > 0,
+          inviteCode: typeof data.inviteCode === "string" ? data.inviteCode : null,
+          portalAccess: data.portalAccess !== false,
         };
       });
       onData(list);
@@ -371,3 +379,44 @@ export function teachersToCsv(list: Teacher[]) {
 export const TEACHER_IMPORT_TEMPLATE =
   "name,staffId,email,phone,gender,qualification,subjects,classes\r\n" +
   '"Mr. Emeka Abubakar","GFC/TCH/001","emeka@school.edu.ng","+234 803 111 0001","Male","M.Sc.","Mathematics; Further Mathematics","SS 1A; SS 2A; SS 3A"\r\n';
+
+// ─── Teacher-portal invites ───────────────────────────────────────────────────
+
+function randomCode(length = 10) {
+  // No 0/O/1/I so a code read over the phone can't be mistyped
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 characters, so the modulo below is unbiased
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+/** Creates (or replaces) the one-time invite code for a teacher who has no login yet. */
+export async function createTeacherInvite(schoolId: string, teacherId: string) {
+  const code = randomCode();
+  try {
+    await updateDoc(doc(teachersCol(schoolId), teacherId), { inviteCode: code, invitedAt: serverTimestamp() });
+    return code;
+  } catch (err) {
+    throw mapFirebaseError(err);
+  }
+}
+
+export async function cancelTeacherInvite(schoolId: string, teacherId: string) {
+  try {
+    await updateDoc(doc(teachersCol(schoolId), teacherId), { inviteCode: deleteField() });
+  } catch (err) {
+    throw mapFirebaseError(err);
+  }
+}
+
+/** Switches an existing teacher login off (or back on) without deleting anything. */
+export async function setTeacherPortalAccess(schoolId: string, teacherId: string, allowed: boolean) {
+  try {
+    await updateDoc(doc(teachersCol(schoolId), teacherId), { portalAccess: allowed });
+  } catch (err) {
+    throw mapFirebaseError(err);
+  }
+}
+
+export function teacherInviteLink(origin: string, schoolId: string, teacherId: string, code: string) {
+  return `${origin}/teacher/join?s=${encodeURIComponent(schoolId)}&t=${encodeURIComponent(teacherId)}&c=${encodeURIComponent(code)}`;
+}

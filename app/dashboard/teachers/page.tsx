@@ -28,6 +28,10 @@ import {
   BookMarked,
   Clock,
   Check,
+  KeyRound,
+  Copy,
+  MessageCircle,
+  ShieldCheck,
 } from "lucide-react";
 import AdminSidebar from "@/components/AdminSidebar";
 import ImportModal from "@/components/ImportModal";
@@ -44,10 +48,14 @@ import {
   TEACHER_IMPORT_TEMPLATE,
   TeacherError,
   addTeacher,
+  cancelTeacherInvite,
+  createTeacherInvite,
   deleteTeacher,
   importTeachers,
   parseTeachersCsv,
+  setTeacherPortalAccess,
   subscribeTeachers,
+  teacherInviteLink,
   teachersToCsv,
   updateTeacher,
   validateTeacherInput,
@@ -409,15 +417,107 @@ function TeacherFormModal({
   );
 }
 
+// ─── Teacher-portal access ────────────────────────────────────────────────────
+
+function PortalAccess({ teacher, schoolId, schoolName }: { teacher: Teacher; schoolId: string; schoolName: string }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const link = teacher.inviteCode ? teacherInviteLink(window.location.origin, schoolId, teacher.id, teacher.inviteCode) : null;
+  const message = link
+    ? `Hello ${teacher.name}, you've been invited to the ${schoolName} teacher portal on EduFlow. Open this link to create your password (use the email ${teacher.email}): ${link}`
+    : "";
+
+  const run = async (key: string, fn: () => Promise<unknown>) => {
+    setBusy(key);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link ?? "");
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      /* clipboard unavailable */
+    }
+  };
+
+  const btn = "flex items-center justify-center gap-2 py-2.5 border-2 border-slate-200 hover:border-slate-300 text-slate-700 font-bold rounded-xl text-xs transition-all disabled:opacity-50";
+
+  return (
+    <div>
+      <p className="text-xs font-black text-slate-400 uppercase tracking-widest mb-3">Teacher Portal Access</p>
+      <div className="bg-slate-50 rounded-2xl p-4 space-y-3">
+        {teacher.hasAccount ? (
+          <>
+            <div className="flex items-center gap-2">
+              <ShieldCheck className={`w-4 h-4 ${teacher.portalAccess ? "text-emerald-600" : "text-slate-400"}`} />
+              <p className="text-sm font-bold text-slate-800">{teacher.portalAccess ? "Has a login — access is on" : "Has a login — access is switched off"}</p>
+            </div>
+            <button
+              onClick={() => run("access", () => setTeacherPortalAccess(schoolId, teacher.id, !teacher.portalAccess))}
+              disabled={busy !== null}
+              className={btn}
+            >
+              {busy === "access" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+              {teacher.portalAccess ? "Switch access off" : "Switch access back on"}
+            </button>
+            <p className="text-xs text-slate-400">Switching access off stops this teacher signing in to their portal. Nothing is deleted.</p>
+          </>
+        ) : teacher.inviteCode && link ? (
+          <>
+            <p className="text-sm font-bold text-slate-800">Invite ready — send it to {teacher.email}</p>
+            <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-500 break-all select-all">{link}</div>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={copy} className={btn}><Copy className="w-3.5 h-3.5" />{copied ? "Copied!" : "Copy link"}</button>
+              <a href={`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" className={`${btn} !border-emerald-200 !bg-emerald-50 !text-emerald-700 hover:!bg-emerald-100`}>
+                <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+              </a>
+              <button onClick={() => run("new", () => createTeacherInvite(schoolId, teacher.id))} disabled={busy !== null} className={btn}>
+                {busy === "new" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />} New link
+              </button>
+              <button onClick={() => run("cancel", () => cancelTeacherInvite(schoolId, teacher.id))} disabled={busy !== null} className={btn}>
+                {busy === "cancel" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />} Cancel invite
+              </button>
+            </div>
+            <p className="text-xs text-slate-400">The link works once. The teacher must sign up with the email on their record ({teacher.email}).</p>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-slate-600">This teacher doesn&apos;t have a login yet. Invite them to see their classes, mark attendance and enter results.</p>
+            <button onClick={() => run("invite", () => createTeacherInvite(schoolId, teacher.id))} disabled={busy !== null} className="w-full flex items-center justify-center gap-2 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-black rounded-xl text-sm transition-colors">
+              {busy === "invite" ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />} Invite to Teacher Portal
+            </button>
+          </>
+        )}
+        {error && <p className="text-sm text-red-600">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
 // ─── Teacher Detail Drawer ────────────────────────────────────────────────────
 
 function TeacherDrawer({
   teacher,
+  schoolId,
+  schoolName,
   onClose,
   onEdit,
   onDelete,
 }: {
   teacher: Teacher;
+  schoolId: string;
+  schoolName: string;
   onClose: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -542,6 +642,10 @@ function TeacherDrawer({
               )}
             </div>
           </div>
+        </div>
+
+        <div className="px-6 pb-5">
+          <PortalAccess teacher={teacher} schoolId={schoolId} schoolName={schoolName} />
         </div>
 
         <div className="px-6 pb-6 space-y-3">
@@ -1068,6 +1172,8 @@ export default function TeachersPage() {
         {selectedTeacher && !editing && !deleting && (
           <TeacherDrawer
             teacher={selectedTeacher}
+            schoolId={school.id}
+            schoolName={school.name}
             onClose={() => setSelectedId(null)}
             onEdit={() => setEditing(selectedTeacher)}
             onDelete={() => setDeleting(selectedTeacher)}

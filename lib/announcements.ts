@@ -7,6 +7,7 @@ import {
   serverTimestamp,
   Timestamp,
   updateDoc,
+  type DocumentData,
   type Unsubscribe,
 } from "firebase/firestore";
 import { FirebaseError } from "firebase/app";
@@ -94,6 +95,21 @@ function mapFirebaseError(err: unknown): AnnouncementError {
   return new AnnouncementError("Something went wrong. Please try again.");
 }
 
+export function toAnnouncement(id: string, data: DocumentData): Announcement {
+  return {
+    id,
+    title: data.title ?? "",
+    body: data.body ?? "",
+    audience: AUDIENCES.includes(data.audience) ? data.audience : "All",
+    type: TYPES.includes(data.type) ? data.type : "General",
+    pinned: !!data.pinned,
+    stored: data.status === "published" ? "published" : "draft",
+    publishAt: data.publishAt?.toDate ? data.publishAt.toDate() : null,
+    authorName: data.authorName ?? "",
+    createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : null,
+  };
+}
+
 export function subscribeAnnouncements(
   schoolId: string,
   onData: (list: Announcement[]) => void,
@@ -101,24 +117,7 @@ export function subscribeAnnouncements(
 ): Unsubscribe {
   return onSnapshot(
     col(schoolId),
-    (snap) =>
-      onData(
-        snap.docs.map((d) => {
-          const data = d.data({ serverTimestamps: "estimate" });
-          return {
-            id: d.id,
-            title: data.title ?? "",
-            body: data.body ?? "",
-            audience: AUDIENCES.includes(data.audience) ? data.audience : "All",
-            type: TYPES.includes(data.type) ? data.type : "General",
-            pinned: !!data.pinned,
-            stored: data.status === "published" ? "published" : "draft",
-            publishAt: data.publishAt?.toDate ? data.publishAt.toDate() : null,
-            authorName: data.authorName ?? "",
-            createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : null,
-          } as Announcement;
-        })
-      ),
+    (snap) => onData(snap.docs.map((d) => toAnnouncement(d.id, d.data({ serverTimestamps: "estimate" })))),
     (err) => onError(mapFirebaseError(err).message)
   );
 }
@@ -260,3 +259,7 @@ export function recipientsFor(audience: Audience, students: Student[], teachers:
 export function shareText(a: Pick<Announcement, "title" | "body">, schoolName: string) {
   return `📢 *${a.title}*\n\n${a.body}\n\n— ${schoolName}`;
 }
+
+/** Notices a teacher should notice first: pinned by the admin, or an Alert / Exam notice. */
+export const isUrgentNotice = (a: Pick<Announcement, "pinned" | "type">) =>
+  a.pinned || a.type === "Alert" || a.type === "Exam";

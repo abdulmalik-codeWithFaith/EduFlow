@@ -68,11 +68,14 @@ import {
   setResultStatus,
   subjectAverages,
   subscribeResults,
+  subscribeSubmissions,
   suggestRemark,
+  submissionId,
   type ResultDoc,
   type ResultRow,
   type ResultStatus,
   type ScoreEntry,
+  type SubmissionDoc,
 } from "@/lib/results";
 
 // ─── Small components ─────────────────────────────────────────────────────────
@@ -451,6 +454,56 @@ function ResultDrawer({
   );
 }
 
+// ─── Teacher submissions ──────────────────────────────────────────────────────
+
+function SubmissionsPanel({
+  subjectsByClass,
+  subs,
+  periodId,
+}: {
+  subjectsByClass: Record<string, string[]>;
+  subs: SubmissionDoc[];
+  periodId: string;
+}) {
+  const byId = new Map(subs.map((s) => [s.id, s]));
+  const rows = Object.entries(subjectsByClass)
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+    .flatMap(([cls, subjects]) => subjects.map((subject) => ({ cls, subject, sub: byId.get(submissionId(periodId, cls, subject)) })));
+  if (rows.length === 0) return null;
+  const done = rows.filter((r) => r.sub?.status === "submitted").length;
+
+  return (
+    <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+      <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h3 className="font-black text-slate-900 text-sm">Teacher Submissions</h3>
+          <p className="text-xs text-slate-400">Which subject teachers have finished entering scores</p>
+        </div>
+        <span className="text-xs font-black text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full">{done} of {rows.length} submitted</span>
+      </div>
+      <div className="overflow-x-auto max-h-72 overflow-y-auto">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 bg-slate-50"><tr className="border-b border-slate-100">{["Class", "Subject", "Teacher", "Status"].map((h) => <th key={h} className="text-left px-4 py-2.5 text-xs font-black text-slate-500 uppercase tracking-wide">{h}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-50">
+            {rows.map((r) => (
+              <tr key={`${r.cls}-${r.subject}`} className="hover:bg-slate-50">
+                <td className="px-4 py-2.5"><span className="text-xs font-black bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">{r.cls}</span></td>
+                <td className="px-4 py-2.5 text-xs font-semibold text-slate-700">{r.subject}</td>
+                <td className="px-4 py-2.5 text-xs text-slate-500">{r.sub?.teacherName || "—"}</td>
+                <td className="px-4 py-2.5">
+                  {r.sub?.status === "submitted" ? <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">Submitted</span>
+                    : r.sub ? <span className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">Reopened</span>
+                    : <span className="text-xs font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">Not submitted</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 const ITEMS_PER_PAGE = 8;
@@ -470,6 +523,7 @@ export default function ResultsPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [docs, setDocs] = useState<ResultDoc[]>([]);
+  const [subs, setSubs] = useState<SubmissionDoc[]>([]);
   const [studentsLoading, setStudentsLoading] = useState(true);
   const [docsLoading, setDocsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -523,6 +577,11 @@ export default function ResultsPage() {
         setDocsLoading(false);
       }
     );
+  }, [schoolId, period.id]);
+
+  useEffect(() => {
+    if (!schoolId) return;
+    return subscribeSubmissions(schoolId, period.id, setSubs, () => {});
   }, [schoolId, period.id]);
 
   // ── Derived ─────────────────────────────────────────────────────────────────
@@ -811,6 +870,8 @@ export default function ResultsPage() {
                         </div>
                       </div>
                     </div>
+
+                    <SubmissionsPanel subjectsByClass={subjectsByClass} subs={subs} periodId={period.id} />
 
                     <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
                       <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-3">

@@ -394,3 +394,51 @@ export function printReportCard(r: ResultRow, schoolName: string, periodLabel: s
   w.document.close();
   return true;
 }
+
+// ─── Teacher submissions ("I've finished entering my subject for this class") ──
+
+export interface SubmissionDoc {
+  id: string;
+  periodId: string;
+  class: string;
+  subject: string;
+  teacherName: string;
+  status: "draft" | "submitted";
+  submittedAt: Date | null;
+  students: number;
+}
+
+export const subjectSlug = (subject: string) =>
+  subject.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/** One submission per term + class + subject, e.g. 2026-1_SS2A_mathematics */
+export const submissionId = (periodId: string, cls: string, subject: string) =>
+  `${periodId}_${cls.replace(/\s/g, "")}_${subjectSlug(subject)}`;
+
+export function subscribeSubmissions(
+  schoolId: string,
+  periodId: string,
+  onData: (docs: SubmissionDoc[]) => void,
+  onError: (message: string) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, "schools", schoolId, "resultSubmissions"), where("periodId", "==", periodId)),
+    (snap) =>
+      onData(
+        snap.docs.map((d) => {
+          const data = d.data({ serverTimestamps: "estimate" });
+          return {
+            id: d.id,
+            periodId: data.periodId ?? periodId,
+            class: data.class ?? "",
+            subject: data.subject ?? "",
+            teacherName: data.teacherName ?? "",
+            status: data.status === "submitted" ? "submitted" : "draft",
+            submittedAt: data.submittedAt?.toDate ? data.submittedAt.toDate() : null,
+            students: typeof data.students === "number" ? data.students : 0,
+          } as SubmissionDoc;
+        })
+      ),
+    (err) => onError(mapFirebaseError(err).message)
+  );
+}

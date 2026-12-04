@@ -6,6 +6,7 @@ import {
   serverTimestamp,
   setDoc,
   where,
+  type DocumentData,
   type Unsubscribe,
 } from "firebase/firestore";
 import { FirebaseError } from "firebase/app";
@@ -113,6 +114,20 @@ function mapFirebaseError(err: unknown): AttendanceError {
   return new AttendanceError("Something went wrong. Please try again.");
 }
 
+export function toAttendanceRecord(id: string, data: DocumentData): AttendanceRecord {
+  return {
+    id,
+    date: data.date ?? "",
+    class: data.class ?? "",
+    records: (data.records ?? {}) as Record<string, AttendanceStatus>,
+    present: data.present ?? 0,
+    absent: data.absent ?? 0,
+    late: data.late ?? 0,
+    total: data.total ?? 0,
+    markedByName: data.markedByName ?? "",
+  };
+}
+
 /** Live attendance documents for a date range (inclusive). */
 export function subscribeAttendance(
   schoolId: string,
@@ -124,24 +139,7 @@ export function subscribeAttendance(
   const q = query(attendanceCol(schoolId), where("date", ">=", fromDate), where("date", "<=", toDate));
   return onSnapshot(
     q,
-    (snap) => {
-      onData(
-        snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            date: data.date ?? "",
-            class: data.class ?? "",
-            records: (data.records ?? {}) as Record<string, AttendanceStatus>,
-            present: data.present ?? 0,
-            absent: data.absent ?? 0,
-            late: data.late ?? 0,
-            total: data.total ?? 0,
-            markedByName: data.markedByName ?? "",
-          };
-        })
-      );
-    },
+    (snap) => onData(snap.docs.map((d) => toAttendanceRecord(d.id, d.data()))),
     (err) => onError(mapFirebaseError(err).message)
   );
 }

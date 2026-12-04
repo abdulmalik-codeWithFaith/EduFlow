@@ -92,7 +92,7 @@ export async function loginUser(
       return await fail("Your account has no valid role. Please contact support.");
     }
 
-    if (role !== "superAdmin" && !user.emailVerified) {
+    if (role === "schoolAdmin" && !user.emailVerified) {
       return await fail(
         "Please verify your email address first. Check your inbox for the verification link.",
         "unverified"
